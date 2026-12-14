@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import me.vkryl.core.MathUtils;
 import me.vkryl.core.reference.ReferenceList;
 import me.vkryl.leveldb.LevelDB;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 import moe.kirao.mgx.utils.SystemUtils;
 
 public class MoexConfig {
@@ -73,6 +74,13 @@ public class MoexConfig {
   private static final String KEY_KEEP_ALIVE_SERVICE_STARTED = "keep_alive_service_started";
   public static final String KEY_DRAWER_ITEMS = "drawer_items";
   public static final String KEY_DRAWER_ORDER = "drawer_order";
+  public static final String KEY_FILTERS_ENABLED = "filters_enabled";
+  public static final String KEY_FILTERS_IN_CHATS = "filters_in_chats";
+  public static final String KEY_FILTERS_IN_GROUPS = "filters_in_groups";
+  public static final String KEY_FILTERS_IN_CHANNELS = "filters_in_channels";
+  public static final String KEY_FILTERS_HIDE_BLOCKED = "filters_hide_blocked";
+  public static final String KEY_FILTERS_DATA = "filters_data_json";
+  public static final String KEY_FILTERS_CHANGED = "filters_changed";
 
   public static final int START_WITH_FRONT = 0;
   public static final int START_WITH_REAR = 1;
@@ -159,6 +167,14 @@ public class MoexConfig {
   public static boolean headerAvatar = instance().getBoolean(KEY_HEADER_AVATAR, false);
   public static boolean crashReports = instance().getBoolean(KEY_CRASH_REPORTS, true);
   public static int drawerItems = instance().getInt(KEY_DRAWER_ITEMS, DRAWER_ITEMS_DEFAULT);
+  public static boolean filtersEnabled = instance().getBoolean(KEY_FILTERS_ENABLED, false);
+  public static boolean filtersInChats = instance().getBoolean(KEY_FILTERS_IN_CHATS, false);
+  public static boolean filtersInGroups =
+    instance().getBoolean(KEY_FILTERS_IN_GROUPS, filtersInChats);
+  public static boolean filtersInChannels =
+    instance().getBoolean(KEY_FILTERS_IN_CHANNELS, true);
+  public static boolean filtersHideBlocked =
+    instance().getBoolean(KEY_FILTERS_HIDE_BLOCKED, false);
 
   private MoexConfig () {
     File configDir = new File(AppContext.get().getFilesDir(), "moexconf");
@@ -600,5 +616,31 @@ public class MoexConfig {
       putInt(KEY_DRAWER_ITEMS, drawerItems);
     }
     notifyClientListeners(KEY_DRAWER_ITEMS, drawerItems, oldItems);
+  }
+
+  // Message Filters
+
+  public void notifyFiltersChanged () {
+    notifyClientListeners(KEY_FILTERS_CHANGED, null, null);
+  }
+
+  public void toggleFiltersEnabled () {
+    putBoolean(KEY_FILTERS_ENABLED, filtersEnabled ^= true);
+    notifyFiltersChanged();
+  }
+
+  public void setFiltersSharedScope (boolean inChats, boolean inGroups, boolean inChannels) {
+    putBoolean(KEY_FILTERS_IN_CHATS, filtersInChats = inChats);
+    putBoolean(KEY_FILTERS_IN_GROUPS, filtersInGroups = inGroups);
+    putBoolean(KEY_FILTERS_IN_CHANNELS, filtersInChannels = inChannels);
+    notifyFiltersChanged();
+  }
+
+  public void toggleFiltersHideBlocked () {
+    putBoolean(KEY_FILTERS_HIDE_BLOCKED, filtersHideBlocked ^= true);
+    if (filtersHideBlocked) {
+      MessageFilterEngine.invalidateBlockLists();
+    }
+    notifyFiltersChanged();
   }
 }

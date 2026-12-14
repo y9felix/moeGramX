@@ -49,7 +49,8 @@ public class MessagesTouchHelperCallback extends CustomTouchHelper.Callback {
       return 0;
     }
     TGMessage m = MessagesHolder.findMessageView(holder.itemView).getMessage();
-    if (!m.canSwipe() ||
+    if (m == null ||
+        !m.canSwipe() ||
         m.isSending() ||
         m.getChatId() == 0) {
       return 0;

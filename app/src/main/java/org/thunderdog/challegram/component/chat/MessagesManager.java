@@ -92,6 +92,8 @@ import me.vkryl.core.ColorUtils;
 import me.vkryl.core.StringUtils;
 import me.vkryl.core.lambda.FutureBool;
 import me.vkryl.core.lambda.RunnableData;
+import moe.kirao.mgx.MoexConfig;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 import tgx.td.ChatId;
 import tgx.td.MessageId;
 import tgx.td.Td;
@@ -361,6 +363,70 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
       checkMessageThreadHeaderPreview(last);
 
       controller.checkRoundVideo(first, last, true);
+      readTrailingFilteredMessagesIfAtBottom();
+    }
+  }
+
+  private long lastAutoReadFilteredMessageId;
+
+  private void readTrailingFilteredMessagesIfAtBottom () {
+    boolean canAutoRead = isFocused &&
+      canRead() &&
+      !areScheduled() &&
+      loader != null &&
+      !loader.canLoadBottom() &&
+      manager != null;
+    if (!canAutoRead) {
+      return;
+    }
+    long filteredId = loader.getMaxFilteredMessageId();
+    if (filteredId <= 0 || filteredId <= lastAutoReadFilteredMessageId) {
+      return;
+    }
+    int activeCount = getActiveMessageCount();
+    long bottomVisibleId = 0;
+    if (activeCount == 0) {
+      if (loader.isLoading()) {
+        return;
+      }
+    } else {
+      TGMessage bottomMessage = adapter.getBottomMessage();
+      int bottomIndex = bottomMessage != null && bottomMessage.isSponsoredMessage() && activeCount > 1
+        ? 1
+        : 0;
+      int firstVisible = manager.findFirstVisibleItemPosition();
+      if (firstVisible == RecyclerView.NO_POSITION || firstVisible > bottomIndex) {
+        return;
+      }
+      TGMessage visibleBottom = adapter.getMessage(bottomIndex);
+      if (visibleBottom != null && !visibleBottom.isSponsoredMessage()) {
+        bottomVisibleId = visibleBottom.getBiggestId();
+      }
+    }
+    long chatId = loader.getChatId();
+    if (filteredId <= bottomVisibleId || chatId == 0) {
+      return;
+    }
+    ThreadInfo thread = loader.getMessageThread();
+    TdApi.Chat chat = thread == null ? tdlib.chat(chatId) : null;
+    if (thread == null && chat == null) {
+      return;
+    }
+    long lastReadInboxId = thread != null
+      ? thread.getLastReadInboxMessageId()
+      : chat.lastReadInboxMessageId;
+    if (filteredId <= lastReadInboxId) {
+      return;
+    }
+    lastAutoReadFilteredMessageId = filteredId;
+    TdApi.MessageSource source = loader.messageSource();
+    tdlib.readMessages(
+      chatId,
+      new long[] {filteredId},
+      source != null ? source : new TdApi.MessageSourceChatHistory()
+    );
+    if (thread != null) {
+      thread.markAsRead();
     }
   }
 
@@ -813,6 +879,9 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     messageViewer = tdlib.ui().attachViewportToRecyclerView(loader.viewport(), controller.getMessagesView(), new TdlibUi.MessageViewCallback() {
       @Override
       public void onSponsoredMessageViewed (TdlibMessageViewer.Viewport viewport, View view, TdApi.SponsoredMessage sponsoredMessage, long flags, long viewId, boolean allowRequest) {
+        if (!(view instanceof MessageProvider)) {
+          return;
+        }
         MessageProvider provider = (MessageProvider) view;
         provider.getMessage().markAsViewed();
       }
@@ -821,6 +890,9 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
       public boolean isMessageContentVisible (TdlibMessageViewer.Viewport viewport, View view) {
         if (inSpecialMode()) {
           return true;
+        }
+        if (!(view instanceof MessageProvider)) {
+          return false;
         }
         MessageProvider provider = (MessageProvider) view;
         if ((Config.TEST_MULTI_SPONSORED_MESSAGES || BuildConfig.DEBUG) && provider.isSponsoredMessage()) {
@@ -835,7 +907,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
 
       @Override
       public boolean onMessageViewed (TdlibMessageViewer.Viewport viewport, View view, TdApi.Message message, long flags, long viewId, boolean allowRequest) {
-        if (inSpecialMode() || !allowRequest)
+        if (inSpecialMode() || !allowRequest || !(view instanceof MessageProvider))
           return false;
         MessageProvider provider = (MessageProvider) view;
         TGMessage msg = provider.getMessage();
@@ -1179,6 +1251,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
   // Private Loaders
 
   private void loadFromStart (MessageId fromId, TGMessage startMessage) {
+    lastAutoReadFilteredMessageId = 0;
     adapter.reset(startMessage);
     scrollToPositionWithOffsetImpl(0, 0);
     loader.loadFromStart(fromId);
@@ -1187,6 +1260,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
 
   private void loadFromMessage (MessageId messageId, int highlightMode, boolean force) {
     if (force) {
+      lastAutoReadFilteredMessageId = 0;
       adapter.reset(null);
     }
     loader.loadFromMessage(messageId, highlightMode, force);
@@ -1409,6 +1483,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     ensureContentHeight();
     saveScrollPosition();
     checkMessageThreadReplyCounter();
+    readTrailingFilteredMessagesIfAtBottom();
   }
 
   public void onBottomEndLoaded () {
@@ -1422,6 +1497,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
   }
 
   public void onBottomEndChecked () {
+    readTrailingFilteredMessagesIfAtBottom();
   }
 
   private void checkTopEndReached (List<TGMessage> items, boolean willRepeat, boolean canLoadTop) {
@@ -2047,7 +2123,11 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     rules.endBottom = parent.getMeasuredHeight() - parent.getPaddingBottom();
     rules.visibleBottom = getVisibleBottom(parent);
     rules.top = view.getTop();
-    rules.height = MessagesHolder.findMessageView(view).getHeight();
+    final MessageView messageView = MessagesHolder.findMessageView(view);
+    if (messageView == null) {
+      return false;
+    }
+    rules.height = messageView.getHeight();
     rules.finalHeight = finalHeight;
     rules.belowHeight = lastView != null ? lastView.getBottom() - view.getBottom() :
       measureBelowHeight(manager.getPosition(view));
@@ -2201,10 +2281,25 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     if (!message.isOutgoing()) {
       controller.checkSwitchPm(message.getMessage());
     }
+    if (!areScheduled() &&
+        !message.isSponsoredMessage() &&
+        MessageFilterEngine.isFiltered(tdlib, message.getMessage())) {
+      loader.recordFilteredMessageId(message.getBiggestId());
+      message.onDestroy();
+      readTrailingFilteredMessagesIfAtBottom();
+      return;
+    }
     if (!loader.canLoadBottom()) {
       boolean atBottom = manager.findFirstVisibleItemPosition() == 0;
       TGMessage bottomMessage = adapter.getBottomMessage();
       if (bottomMessage != null && bottomMessage.combineWith(message.getMessage(), true)) {
+        if (!areScheduled() &&
+            MessageFilterEngine.isFilteredAlbum(
+              tdlib, Arrays.asList(bottomMessage.getAllMessages()))) {
+          message.onDestroy();
+          removeFilteredAlbum(bottomMessage.getChatId(), bottomMessage.getAllMessages());
+          return;
+        }
         if (!atBottom) {
           bottomMessage.markAsUnread();
         }
@@ -2429,17 +2524,53 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
   private void updateMessageContent (long chatId, long messageId, TdApi.MessageContent content) {
     controller.onMessageChanged(chatId, messageId, content);
     ArrayList<TGMessage> items = adapter.getItems();
+    TdApi.Message[] filteredAlbum = null;
     if (!adapter.isEmpty() && items != null) {
       int index = 0;
       for (TGMessage item : items) {
         replaceMessageContent(item, index, chatId, messageId, content);
+        if (
+          filteredAlbum == null &&
+          MoexConfig.filtersEnabled &&
+          !areScheduled() &&
+          item.isDescendantOrSelf(messageId)
+        ) {
+          TdApi.Message[] allMessages = item.getAllMessages();
+          if (
+            allMessages != null &&
+            allMessages.length > 0 &&
+            MessageFilterEngine.isFilteredAlbum(tdlib, Arrays.asList(allMessages))
+          ) {
+            filteredAlbum = allMessages;
+          }
+        }
         index++;
       }
+    }
+    if (filteredAlbum != null) {
+      removeFilteredAlbum(chatId, filteredAlbum);
     }
     ThreadInfo messageThread = loader.getMessageThread();
     if (messageThread != null) {
       messageThread.updateMessageContent(messageId, content);
     }
+  }
+
+  private void removeFilteredAlbum (long chatId, @Nullable TdApi.Message[] messages) {
+    if (messages == null || messages.length == 0) {
+      return;
+    }
+    long[] ids = new long[messages.length];
+    long maxId = 0;
+    for (int i = 0; i < messages.length; i++) {
+      ids[i] = messages[i].id;
+      if (ids[i] > maxId) {
+        maxId = ids[i];
+      }
+    }
+    loader.recordFilteredMessageId(maxId);
+    updateMessagesDeleted(chatId, ids);
+    readTrailingFilteredMessagesIfAtBottom();
   }
 
   public void updateMessageTranslation (long chatId, long messageId, TdApi.FormattedText translatedText) {
@@ -3868,6 +3999,13 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     if (TD.isScheduled(message) == areScheduled()) {
       if (indexOfSentMessage(message.chatId, message.id) != -1)
         return;
+      if (!areScheduled() && MessageFilterEngine.isFiltered(tdlib, message)) {
+        if (Td.matchesTopic(message.topicId, loader.getMessageTopicId())) {
+          loader.recordFilteredMessageId(message.id);
+          tdlib.ui().post(this::readTrailingFilteredMessagesIfAtBottom);
+        }
+        return;
+      }
       final TdApi.Chat chat = tdlib.chatStrict(message.chatId);
       final TGMessage parsedMessage = TGMessage.valueOf(this, message, chat, messageThread, chatAdmins);
       showMessage(chat.id, parsedMessage);

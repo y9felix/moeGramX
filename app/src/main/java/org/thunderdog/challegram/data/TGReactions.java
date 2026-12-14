@@ -52,6 +52,7 @@ import me.vkryl.core.ArrayUtils;
 import me.vkryl.core.BitwiseUtils;
 import me.vkryl.core.ColorUtils;
 import me.vkryl.core.lambda.Destroyable;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 import tgx.td.Td;
 import tgx.td.TdExt;
 
@@ -99,17 +100,36 @@ public class TGReactions implements Destroyable, ReactionLoadListener {
     }
   }
 
-  public static @Nullable TdApi.MessageReactions filterUnsupported (@Nullable TdApi.MessageReactions reactions) {
+  public static @Nullable TdApi.MessageReactions filterUnsupported (
+    @Nullable Tdlib tdlib,
+    @Nullable TdApi.MessageReactions reactions
+  ) {
     if (reactions != null) {
+      boolean modified = false;
       List<TdApi.MessageReaction> supportedReactions = new ArrayList<>(reactions.reactions.length);
       for (TdApi.MessageReaction reaction : reactions.reactions) {
-        if (TdExt.isUnsupported(reaction.type))
+        if (TdExt.isUnsupported(reaction.type)) {
+          modified = true;
           continue;
+        }
+        TdApi.MessageReaction filtered = MessageFilterEngine.filterReaction(tdlib, reaction);
+        if (filtered != reaction) {
+          modified = true;
+          if (filtered == null) {
+            continue;
+          }
+          reaction = filtered;
+        }
         supportedReactions.add(reaction);
       }
-      if (supportedReactions.size() < reactions.reactions.length) {
+      if (modified) {
         TdApi.MessageReaction[] array = supportedReactions.toArray(new TdApi.MessageReaction[0]);
-        return new TdApi.MessageReactions(array, reactions.areTags, reactions.paidReactors, reactions.canGetAddedReactions);
+        return new TdApi.MessageReactions(
+          array,
+          reactions.areTags,
+          reactions.paidReactors,
+          reactions.canGetAddedReactions
+        );
       }
     }
     return reactions;
@@ -118,7 +138,7 @@ public class TGReactions implements Destroyable, ReactionLoadListener {
   public void setReactions (@Nullable TdApi.MessageReactions reactions) {
     this.reactionsListEntry.clear();
     this.tdReactionsMap.clear();
-    this.reactions = filterUnsupported(reactions);
+    this.reactions = filterUnsupported(tdlib, reactions);
     this.chosenReactions.clear();
     this.totalCount = 0;
 
@@ -126,7 +146,7 @@ public class TGReactions implements Destroyable, ReactionLoadListener {
       return;
     }
 
-    for (TdApi.MessageReaction reaction : reactions.reactions) {
+    for (TdApi.MessageReaction reaction : this.reactions.reactions) {
       String reactionKey = TD.makeReactionKey(reaction.type);
       tdReactionsMap.put(reactionKey, reaction);
       totalCount += reaction.totalCount;
@@ -153,7 +173,7 @@ public class TGReactions implements Destroyable, ReactionLoadListener {
     }
   }
 
-  private static @Nullable CombineResult combineReactions (List<TdApi.Message> messages) {
+  private static @Nullable CombineResult combineReactions (@Nullable Tdlib tdlib, List<TdApi.Message> messages) {
     if (messages == null || messages.isEmpty()) {
       return null;
     }
@@ -170,7 +190,7 @@ public class TGReactions implements Destroyable, ReactionLoadListener {
     }
 
     if (nonEmptyReactions != null && !nonEmptyReactions.isEmpty()) {
-      return combineReactions(nonEmptyReactions.toArray(new TdApi.MessageReactions[0]));
+      return combineReactions(tdlib, nonEmptyReactions.toArray(new TdApi.MessageReactions[0]));
     }
 
     return null;
@@ -188,11 +208,11 @@ public class TGReactions implements Destroyable, ReactionLoadListener {
     }
   }
 
-  private static @NonNull CombineResult combineReactions (@NonNull TdApi.MessageReactions[] allReactions) {
+  private static @NonNull CombineResult combineReactions (@Nullable Tdlib tdlib, @NonNull TdApi.MessageReactions[] allReactions) {
     if (allReactions.length == 0)
       throw new IllegalArgumentException();
     for (TdApi.MessageReactions _reactions : allReactions) {
-      TdApi.MessageReactions reactions = filterUnsupported(_reactions);
+      TdApi.MessageReactions reactions = filterUnsupported(tdlib, _reactions);
       int totalCount = 0;
       Set<String> chosenReactions = null;
       for (TdApi.MessageReaction reaction : reactions.reactions) {
@@ -218,7 +238,7 @@ public class TGReactions implements Destroyable, ReactionLoadListener {
     this.chosenReactions.clear();
     this.totalCount = 0;
 
-    CombineResult result = combineReactions(combinedMessages);
+    CombineResult result = combineReactions(tdlib, combinedMessages);
     if (result != null) {
       this.totalCount = result.totalCount;
       Collections.addAll(this.chosenReactions, result.chosenReactions);

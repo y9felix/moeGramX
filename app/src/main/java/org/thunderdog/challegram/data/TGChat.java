@@ -68,6 +68,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import moe.kirao.mgx.MoexConfig;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 
 import me.vkryl.android.AnimatorUtils;
 import me.vkryl.android.animator.BounceAnimator;
@@ -1432,6 +1433,9 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
       List<TextEntity> entities = new ArrayList<>();
       StringBuilder b = new StringBuilder();
       archive.iterate(chat -> {
+        if (MessageFilterEngine.isShadowBannedChat(tdlib, chat)) {
+          return;
+        }
         if (b.length() > 0) {
           b.append(Lang.getConcatSeparator());
         }
@@ -1506,10 +1510,15 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
 
     TdApi.Message msg = chat.lastMessage;
     if (msg != null) {
-      flags |= FLAG_MESSAGE;
-      // No need to check tdlib.chatRestrictionReason, because it's already handled above
-      setMessageContentPreview(msg, ContentPreview.getChatListPreview(tdlib, msg.chatId, msg, false));
-      visibleMessage = msg;
+      if (MessageFilterEngine.isFiltered(tdlib, msg)) {
+        setTextValue("", false);
+        setPrefix();
+      } else {
+        flags |= FLAG_MESSAGE;
+        // No need to check tdlib.chatRestrictionReason, because it's already handled above
+        setMessageContentPreview(msg, ContentPreview.getChatListPreview(tdlib, msg.chatId, msg, false));
+        visibleMessage = msg;
+      }
     } else {
       setTextValue(R.string.DeletedMessage);
       setPrefix();

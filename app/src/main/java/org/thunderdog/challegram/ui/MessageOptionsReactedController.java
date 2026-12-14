@@ -26,6 +26,7 @@ import org.thunderdog.challegram.widget.PopupLayout;
 
 import java.util.List;
 
+import moe.kirao.mgx.filter.MessageFilterEngine;
 import tgx.td.Td;
 
 public class MessageOptionsReactedController extends BottomSheetViewController.BottomSheetBaseRecyclerViewController<Void> implements View.OnClickListener {
@@ -39,6 +40,7 @@ public class MessageOptionsReactedController extends BottomSheetViewController.B
   private boolean canLoadMore = true;
   private boolean isLoadingMore = false;
   private int totalCount = 0;
+  private int filteredCount = 0;
 
   public MessageOptionsReactedController (Context context, Tdlib tdlib, PopupLayout popupLayout, TGMessage message, @Nullable TdApi.ReactionType reactionType) {
     super(context, tdlib);
@@ -121,6 +123,10 @@ public class MessageOptionsReactedController extends BottomSheetViewController.B
     StringList reactionKeys = new StringList(3);
     TdApi.AddedReaction lastReaction = null;
     for (TdApi.AddedReaction reaction : reactions) {
+      if (MessageFilterEngine.isShadowBannedSender(tdlib, reaction.senderId)) {
+        filteredCount++;
+        continue;
+      }
       if (lastReaction != null && !Td.equalsTo(reaction.senderId, lastReaction.senderId)) {
         if (!items.isEmpty()) {
           items.add(new ListItem(ListItem.TYPE_SEPARATOR));
@@ -146,6 +152,7 @@ public class MessageOptionsReactedController extends BottomSheetViewController.B
       items.add(item);
     }
 
+    totalCount = Math.max(0, totalCount - filteredCount);
     if (addedReactions.nextOffset.length() == 0) {
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
       items.add(new ListItem(ListItem.TYPE_LIST_INFO_VIEW));

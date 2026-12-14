@@ -131,7 +131,7 @@ public class MessagesRecyclerView extends RecyclerView implements FactorAnimator
     } catch (IllegalArgumentException ignored) {
       return;
     }
-    if (holder != null && holder.getItemViewType() != ListItem.TYPE_CHAT_EMPTY) {
+    if (holder != null && MessagesHolder.isMessageType(holder.getItemViewType())) {
       touchHelper.startSwipe(holder);
     }
   }

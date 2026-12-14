@@ -72,6 +72,20 @@ public class ChatsAdapter extends RecyclerView.Adapter<ChatsViewHolder> {
     return chats;
   }
 
+  public void clearChats () {
+    int removedCount = hasChats() ? chats.size() + 1 : 0;
+    int startPosition = hasSuggestedChats() ? 1 : 0;
+    for (TGChat chat : chats) {
+      chat.performDestroy();
+    }
+    chats.clear();
+    presentChatIds.clear();
+    hasArchive = false;
+    if (removedCount > 0) {
+      notifyItemRangeRemoved(startPosition, removedCount);
+    }
+  }
+
   public void setTotalRes (@StringRes int totalRes) {
     this.totalRes = totalRes;
   }

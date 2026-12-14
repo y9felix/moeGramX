@@ -54,6 +54,8 @@ import me.vkryl.core.DateUtils;
 import me.vkryl.core.MathUtils;
 import me.vkryl.core.StringUtils;
 import me.vkryl.core.lambda.RunnableData;
+import moe.kirao.mgx.MoexConfig;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 import tgx.td.ChatId;
 import tgx.td.MessageId;
 import tgx.td.Td;
@@ -88,10 +90,16 @@ public class MessagesLoader implements Client.ResultHandler {
 
   // private TGMessage edgeMessage;
 
+  private static final int MAX_EMPTY_FILTERED_CHUNKS = 10;
+
   private int knownTotalMessageCount = -1;
   private MessageId scrollMessageId;
   private int scrollHighlightMode;
   private TdlibMessageViewer.Viewport viewport;
+  private volatile @Nullable MessageId rawStartTop;
+  private volatile @Nullable MessageId rawStartBottom;
+  private volatile long maxFilteredMessageId;
+  private int consecutiveEmptyFilteredChunks;
 
   public static final int SPECIAL_MODE_NONE = 0;
   public static final int SPECIAL_MODE_EVENT_LOG = 1;
@@ -552,6 +560,9 @@ public class MessagesLoader implements Client.ResultHandler {
 
     canLoadTop = false;
     canLoadBottom = false;
+    rawStartTop = null;
+    rawStartBottom = null;
+    consecutiveEmptyFilteredChunks = 0;
 
     if (contextId == Long.MAX_VALUE) {
       contextId = 0;
@@ -567,6 +578,7 @@ public class MessagesLoader implements Client.ResultHandler {
     }
 
     synchronized (lock) {
+      maxFilteredMessageId = 0;
       if (DEBUG_HANDLER) {
         Log.w("lastHandler = null [2]", Log.generateException(1));
       }
@@ -1389,6 +1401,17 @@ public class MessagesLoader implements Client.ResultHandler {
 
     final List<TdApi.Message> combineWithMessages = new ArrayList<>();
 
+    final boolean applyFilters = MoexConfig.filtersEnabled &&
+      !isStub &&
+      specialMode != SPECIAL_MODE_SCHEDULED &&
+      specialMode != SPECIAL_MODE_EVENT_LOG;
+    final MessageId chunkRawNewest = messages.length > 0 && messages[0] != null ?
+      new MessageId(messages[0].chatId, messages[0].id) : null;
+    final MessageId chunkRawOldest =
+      messages.length > 0 && messages[messages.length - 1] != null ?
+        new MessageId(messages[messages.length - 1].chatId, messages[messages.length - 1].id) :
+        null;
+
     if (needMeasureSpeed) {
       startMeasureStep();
     }
@@ -1399,7 +1422,11 @@ public class MessagesLoader implements Client.ResultHandler {
             if (messages[maxIndex].id > startBottom) {
               if (bottomMessage == null || !bottomMessage.wouldCombineWith(messages[maxIndex]))
                 break;
-              combineWithMessages.add(messages[maxIndex]);
+              if (!applyFilters || !MessageFilterEngine.isFiltered(tdlib, messages[maxIndex])) {
+                combineWithMessages.add(messages[maxIndex]);
+              } else {
+                recordFilteredMessageId(messages[maxIndex].id);
+              }
             }
             maxIndex--;
           }
@@ -1410,7 +1437,11 @@ public class MessagesLoader implements Client.ResultHandler {
             if (messages[minIndex].id < startTop) {
               if (topMessage == null || !topMessage.wouldCombineWith(messages[minIndex]))
                 break;
-              combineWithMessages.add(messages[minIndex]);
+              if (!applyFilters || !MessageFilterEngine.isFiltered(tdlib, messages[minIndex])) {
+                combineWithMessages.add(messages[minIndex]);
+              } else {
+                recordFilteredMessageId(messages[minIndex].id);
+              }
             }
             minIndex++;
           }
@@ -1433,6 +1464,14 @@ public class MessagesLoader implements Client.ResultHandler {
           }
         }
       });
+    }
+
+    if (applyFilters && maxIndex >= minIndex) {
+      long[] maxFiltered = {0};
+      messages = MessageFilterEngine.filterChunk(tdlib, messages, minIndex, maxIndex, maxFiltered);
+      recordFilteredMessageId(maxFiltered[0]);
+      minIndex = 0;
+      maxIndex = messages.length - 1;
     }
 
     boolean unreadFound = !needFindUnread;
@@ -1605,6 +1644,23 @@ public class MessagesLoader implements Client.ResultHandler {
 
     final boolean couldLoadTop = canLoadTop;
     final boolean couldLoadBottom = canLoadBottom;
+    final boolean allFilteredOut = applyFilters && chunkRawNewest != null && totalCount == 0;
+    if ((!loadingLocal || totalCount > 0) &&
+        contextId == currentContextId &&
+        chunkRawOldest != null &&
+        chunkRawNewest != null) {
+      if (loadingMode == MODE_INITIAL || loadingMode == MODE_REPEAT_INITIAL) {
+        rawStartTop = chunkRawOldest;
+        rawStartBottom = chunkRawNewest;
+      } else if (loadingMode == MODE_MORE_TOP &&
+          (rawStartTop == null || chunkRawOldest.getMessageId() < rawStartTop.getMessageId())) {
+        rawStartTop = chunkRawOldest;
+      } else if (loadingMode == MODE_MORE_BOTTOM &&
+          (rawStartBottom == null ||
+            chunkRawNewest.getMessageId() > rawStartBottom.getMessageId())) {
+        rawStartBottom = chunkRawNewest;
+      }
+    }
 
     switch (loadingMode) {
       case MODE_INITIAL:
@@ -1620,9 +1676,17 @@ public class MessagesLoader implements Client.ResultHandler {
           }
         }
 
-        final boolean canLoadMore = loadingLocal || (totalCount != 0 && getChatId() != 0);
-        canLoadTop = specialMode != SPECIAL_MODE_SCHEDULED && (scrollMessageId == null || !scrollMessageId.isHistoryStart()) && canLoadMore && !isLoadingFromThreadStart(scrollMessageId);
-        canLoadBottom = specialMode != SPECIAL_MODE_SCHEDULED && (scrollMessageId == null || !scrollMessageId.isHistoryEnd()) && canLoadMore && suitableMessage != null && !isEndReached(new MessageId(suitableMessage.getChatId(), suitableMessage.getId()));
+        final boolean canLoadMore =
+          loadingLocal || ((totalCount != 0 || allFilteredOut) && getChatId() != 0);
+        final MessageId bottomCheckId = chunkRawNewest != null ? chunkRawNewest :
+          (suitableMessage != null ?
+            new MessageId(suitableMessage.getChatId(), suitableMessage.getId()) : null);
+        canLoadTop = specialMode != SPECIAL_MODE_SCHEDULED &&
+          (scrollMessageId == null || !scrollMessageId.isHistoryStart()) &&
+          canLoadMore && !isLoadingFromThreadStart(scrollMessageId);
+        canLoadBottom = specialMode != SPECIAL_MODE_SCHEDULED &&
+          (scrollMessageId == null || !scrollMessageId.isHistoryEnd()) &&
+          canLoadMore && bottomCheckId != null && !isEndReached(bottomCheckId);
 
         if (Log.isEnabled(Log.TAG_MESSAGES_LOADER)) {
           Log.i(Log.TAG_MESSAGES_LOADER, "Received initial chunk, startTop:%s startBottom:%s canLoadTop:%b canLoadBottom:%b", getStartTop(), getStartBottom(), canLoadTop, canLoadBottom);
@@ -1631,6 +1695,10 @@ public class MessagesLoader implements Client.ResultHandler {
       }
       case MODE_MORE_BOTTOM: {
         if (totalCount == 0 && !loadingLocal) {
+          if (allFilteredOut && chunkRawNewest != null && !isEndReached(chunkRawNewest)) {
+            continueAfterEmptyFilteredChunk(currentContextId, chatId, false);
+            return;
+          }
           canLoadBottom = false;
           if (Log.isEnabled(Log.TAG_MESSAGES_LOADER)) {
             Log.i(Log.TAG_MESSAGES_LOADER, "Bottom end reached.");
@@ -1645,9 +1713,10 @@ public class MessagesLoader implements Client.ResultHandler {
           return;
         }
 
-        if (messages.length > 0) {
-          long lastMessageId = messageThread != null ? messageThread.getLastMessageId() : chat.lastMessage != null ? chat.lastMessage.id : 0;
-          if (lastMessageId != 0 && lastMessageId == messages[0].id) {
+        if (chunkRawNewest != null) {
+          long lastMessageId = messageThread != null ? messageThread.getLastMessageId() :
+            chat.lastMessage != null ? chat.lastMessage.id : 0;
+          if (lastMessageId != 0 && lastMessageId == chunkRawNewest.getMessageId()) {
             UI.post(manager::onBottomEndChecked);
           }
         }
@@ -1659,6 +1728,10 @@ public class MessagesLoader implements Client.ResultHandler {
       }
       case MODE_MORE_TOP: {
         if (totalCount == 0 && !loadingLocal) {
+          if (allFilteredOut) {
+            continueAfterEmptyFilteredChunk(currentContextId, chatId, true);
+            return;
+          }
           canLoadTop = false;
           if (Log.isEnabled(Log.TAG_MESSAGES_LOADER)) {
             Log.i(Log.TAG_MESSAGES_LOADER, "Top end reached.");
@@ -1731,6 +1804,10 @@ public class MessagesLoader implements Client.ResultHandler {
 
       boolean ignoreEndCheck = false;
 
+      if (!items.isEmpty()) {
+        consecutiveEmptyFilteredChunks = 0;
+      }
+
       if (loadingMode == MODE_INITIAL || loadingMode == MODE_REPEAT_INITIAL) {
         int count = items.size();
         if (count > 0 && count < chunkSize) {
@@ -1739,6 +1816,13 @@ public class MessagesLoader implements Client.ResultHandler {
           }
           ignoreEndCheck = true;
           loadMore(true, chunkSize - count, willTryAgain && loadingLocal);
+        } else if (allFilteredOut &&
+            !loadingLocal &&
+            canLoadTop &&
+            consecutiveEmptyFilteredChunks < MAX_EMPTY_FILTERED_CHUNKS) {
+          consecutiveEmptyFilteredChunks++;
+          ignoreEndCheck = true;
+          loadMore(true, CHUNK_SIZE_BIG, false);
         }
       }
 
@@ -1800,20 +1884,57 @@ public class MessagesLoader implements Client.ResultHandler {
     }
   }
 
+  private void continueAfterEmptyFilteredChunk (
+      long currentContextId, long chatId, boolean fromTop) {
+    UI.post(() -> {
+      if (contextId != currentContextId || getChatId() != chatId) {
+        return;
+      }
+      synchronized (lock) {
+        isLoading = false;
+      }
+      if (++consecutiveEmptyFilteredChunks < MAX_EMPTY_FILTERED_CHUNKS) {
+        loadMore(fromTop);
+      }
+    });
+  }
+
+  public long getMaxFilteredMessageId () {
+    return maxFilteredMessageId;
+  }
+
+  public void recordFilteredMessageId (long messageId) {
+    if (messageId > 0) {
+      synchronized (lock) {
+        if (messageId > maxFilteredMessageId) {
+          maxFilteredMessageId = messageId;
+        }
+      }
+    }
+  }
+
   public boolean canLoadTop () {
     return canLoadTop;
   }
 
   @Nullable
   private MessageId getStartBottom () {
-    TGMessage msg = manager.getAdapter().getBottomActiveMessage();
-    return msg != null ? new MessageId(msg.getChatId(), msg.getBiggestId()) : null;
+    TGMessage message = manager.getAdapter().getBottomActiveMessage();
+    MessageId visible = message != null ?
+      new MessageId(message.getChatId(), message.getBiggestId()) : null;
+    MessageId raw = rawStartBottom;
+    return raw != null && raw.getChatId() == getChatId() &&
+      (visible == null || raw.getMessageId() > visible.getMessageId()) ? raw : visible;
   }
 
   @Nullable
   private MessageId getStartTop () {
-    TGMessage msg = manager.getAdapter().getTopActiveMessage();
-    return msg != null ? new MessageId(msg.getChatId(), msg.getSmallestId()) : null;
+    TGMessage message = manager.getAdapter().getTopActiveMessage();
+    MessageId visible = message != null ?
+      new MessageId(message.getChatId(), message.getSmallestId()) : null;
+    MessageId raw = rawStartTop;
+    return raw != null && raw.getChatId() == getChatId() &&
+      (visible == null || raw.getMessageId() < visible.getMessageId()) ? raw : visible;
   }
 
   private boolean isLoadingFromThreadStart (MessageId messageId) {

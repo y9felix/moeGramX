@@ -116,4 +116,29 @@
   <item name="btn_removeFromDownloads" type="id" />
   <item name="btn_drawerItems" type="id" />
   <item name="btn_drawerItem" type="id" />
+  <item name="btn_FiltersMoexSettings" type="id" />
+  <item name="controller_filters" type="id" />
+  <item name="menu_filterList" type="id" />
+  <item name="menu_btn_filterAdd" type="id" />
+  <item name="menu_filterEdit" type="id" />
+  <item name="menu_btn_filterHelp" type="id" />
+  <item name="menu_btn_filterSave" type="id" />
+  <item name="btn_filtersEnabled" type="id" />
+  <item name="btn_filtersSharedScope" type="id" />
+  <item name="btn_filtersInChats" type="id" />
+  <item name="btn_filtersInGroups" type="id" />
+  <item name="btn_filtersInChannels" type="id" />
+  <item name="btn_filtersHideBlocked" type="id" />
+  <item name="btn_filtersShadowBan" type="id" />
+  <item name="btn_filterAddRule" type="id" />
+  <item name="btn_filterChatItem" type="id" />
+  <item name="btn_filterSelectChat" type="id" />
+  <item name="btn_filterRuleItem" type="id" />
+  <item name="btn_filterRuleToggle" type="id" />
+  <item name="edit_filterExpression" type="id" />
+  <item name="btn_filterOptEnabled" type="id" />
+  <item name="btn_filterOptCaseInsensitive" type="id" />
+  <item name="btn_filterOptReversed" type="id" />
+  <item name="btn_shadowBanUser" type="id" />
+  <item name="btn_shadowBanUserPlaceholder" type="id" />
 </resources>

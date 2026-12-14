@@ -63,6 +63,7 @@ import me.vkryl.android.util.ViewProvider;
 import me.vkryl.core.BitwiseUtils;
 import me.vkryl.core.StringUtils;
 import me.vkryl.core.lambda.Destroyable;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 import tgx.td.Td;
 
 public class ReplyComponent implements Client.ResultHandler, Destroyable {
@@ -584,6 +585,19 @@ public class ReplyComponent implements Client.ResultHandler, Destroyable {
         }
         this.pollOptionId = replyToMessage.pollOptionId;
         if (!Td.isEmpty(replyToMessage.quote) || replyToMessage.content != null) {
+          boolean isFilteredReply = MessageFilterEngine.isFilteredInlineReply(
+            tdlib,
+            message.chatId,
+            replyToMessage.chatId,
+            replyToMessage.origin,
+            replyToMessage.content,
+            replyToMessage.quote
+          );
+          if (isFilteredReply) {
+            setFilteredPlaceholder(true);
+            this.ignoreFailures = true;
+            return;
+          }
           this.quote = replyToMessage.quote;
           TdApi.Message fakeMessage = TD.newFakeMessage(replyToMessage.chatId, sender, replyToMessage.content == null ? new TdApi.MessageText(replyToMessage.quote.text, null, null) : replyToMessage.content);
           fakeMessage.id = replyToMessage.messageId;
@@ -690,7 +704,12 @@ public class ReplyComponent implements Client.ResultHandler, Destroyable {
     final TdApi.Message currentMessage = this.currentMessage;
     if (currentMessage != null && currentMessage.id == messageId) {
       currentMessage.content = content;
-      parseContent(currentMessage, true);
+      if (MessageFilterEngine.isFiltered(tdlib, currentMessage)) {
+        this.currentMessage = null;
+        setFilteredPlaceholder(true);
+      } else {
+        parseContent(currentMessage, true);
+      }
       return true;
     }
     return false;
@@ -1027,7 +1046,34 @@ public class ReplyComponent implements Client.ResultHandler, Destroyable {
     return new MediaPreview(miniPreview, preview, contour, isPrivate || hasSpoiler, previewCircle);
   }
 
+  private void setFilteredPlaceholder (boolean forceLocal) {
+    currentMessage = null;
+    quote = null;
+    cornerDrawable = null;
+    sender = null;
+    senderName = null;
+    accentColor = null;
+    ContentPreview deletedPreview = new ContentPreview(null, R.string.DeletedMessage);
+    String deletedTitle = Lang.getString(R.string.Error);
+    if (Thread.currentThread() == Background.instance().thread() || forceLocal) {
+      content = deletedPreview;
+      setTitleImpl(deletedTitle);
+      mediaPreview = null;
+      buildLayout();
+      invalidate(false);
+    } else {
+      setContent(deletedTitle, deletedPreview, null, false);
+    }
+  }
+
   private void setMessage (TdApi.Message msg, boolean forceRequestImage, boolean forceLocal) {
+    if (MessageFilterEngine.isFiltered(tdlib, msg)) {
+      if (parent != null) {
+        UI.execute(parent::onReplyLoaded);
+      }
+      setFilteredPlaceholder(forceLocal);
+      return;
+    }
     currentMessage = msg;
     MediaPreview mediaPreview = newMediaPreview(msg.chatId, msg.content);
     ContentPreview contentPreview = ContentPreview.getChatListPreview(tdlib, msg.chatId, msg, true);

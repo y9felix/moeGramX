@@ -760,7 +760,11 @@ public class Emoji {
   }
 
   public CharSequence replaceEmoji (CharSequence cs, int start, int end, CountLimiter countLimiter, Callback callback) {
-    if (Settings.instance().useSystemEmoji() || StringUtils.isEmpty(cs)) {
+    return replaceEmoji(cs, start, end, countLimiter, callback, false);
+  }
+
+  public CharSequence replaceEmoji (CharSequence cs, int start, int end, CountLimiter countLimiter, Callback callback, boolean ignoreSystemEmoji) {
+    if ((!ignoreSystemEmoji && Settings.instance().useSystemEmoji()) || StringUtils.isEmpty(cs)) {
       return cs;
     }
     if (start == end) {

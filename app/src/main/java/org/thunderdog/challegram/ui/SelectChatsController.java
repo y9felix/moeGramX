@@ -83,6 +83,7 @@ import org.thunderdog.challegram.v.CustomRecyclerView;
 import org.thunderdog.challegram.widget.AttachDelegate;
 import org.thunderdog.challegram.widget.BetterChatView;
 import org.thunderdog.challegram.widget.CheckBoxView;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 import org.thunderdog.challegram.widget.SmallChatView;
 import org.thunderdog.challegram.widget.SparseDrawableView;
 
@@ -392,7 +393,9 @@ public class SelectChatsController extends RecyclerViewController<SelectChatsCon
     int initialChunkSize = Screen.calculateLoadingItems(itemHeight, 5) + 5;
     int chunkSize = Screen.calculateLoadingItems(itemHeight, 25);
     loadingMore = true;
-    chatListSlice = tdlib.chatList(ChatPosition.CHAT_LIST_MAIN).slice(null, true, null);
+    chatListSlice = tdlib.chatList(ChatPosition.CHAT_LIST_MAIN).slice(
+      chat -> !MessageFilterEngine.isShadowBannedChat(tdlib, chat), true, null
+    );
 
 
     chatListSlice.initializeList(this, this::processChats, initialChunkSize, () -> {

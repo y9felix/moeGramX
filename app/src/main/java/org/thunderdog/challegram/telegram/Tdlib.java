@@ -147,6 +147,7 @@ import tgx.td.client.TdlibOptions;
 import tgx.td.data.MessageWithProperties;
 
 import moe.kirao.mgx.MoexConfig;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 
 public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, DateChangeListener {
   @Override
@@ -1371,6 +1372,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     }
     if (prevStatus != Status.UNAUTHORIZED && newStatus == Status.UNAUTHORIZED) {
       Log.i("Performing account cleanup for accountId:%d", accountId);
+      MessageFilterEngine.clearBlockList(accountId);
       listeners().performCleanup();
     } else if (newStatus == Status.READY) {
       onPerformStartup();
@@ -8647,15 +8649,21 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
 
   @TdlibThread
   private void updateChatIsBlocked (TdApi.UpdateChatBlockList update) {
+    final boolean wasMainBlocked;
     synchronized (dataLock) {
       final TdApi.Chat chat = chats.get(update.chatId);
       if (TdlibUtils.assertChat(update.chatId, chat, update)) {
         return;
       }
+      wasMainBlocked = chat.blockList != null &&
+        chat.blockList.getConstructor() == TdApi.BlockListMain.CONSTRUCTOR;
       chat.blockList = update.blockList;
     }
 
     listeners.updateChatBlockList(update);
+    MessageFilterEngine.onChatBlockListUpdated(
+      accountId, update.chatId, wasMainBlocked, update.blockList
+    );
   }
 
   // Updates: STORIES
@@ -10998,6 +11006,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   @TdlibThread
   private void runStartupChecks () {
     checkDeviceToken();
+    MessageFilterEngine.ensureBlockListLoaded(this);
     animatedTgxEmoji.load(this);
     if (Settings.instance().getNewSetting(Settings.SETTING_FLAG_EXPLICIT_DICE) && !isDebugInstance()) {
       animatedDiceExplicit.load(this);

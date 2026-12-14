@@ -33,6 +33,7 @@ import java.util.ArrayList;
 
 import me.vkryl.core.collection.IntList;
 import moe.kirao.mgx.MoexConfig;
+import moe.kirao.mgx.filter.FilterStore;
 import moe.kirao.mgx.widget.StickerChatPreviewView;
 
 public class SettingsMoexController extends RecyclerViewController<SettingsMoexController.Args> implements View.OnClickListener, View.OnLongClickListener {
@@ -92,6 +93,19 @@ public class SettingsMoexController extends RecyclerViewController<SettingsMoexC
     } else if (viewId == R.id.btn_ChatsMoexSettings) {
       c.setArguments(new SettingsMoexController.Args(SettingsMoexController.CATEGORY_CHATS));
       navigateTo(c);
+    } else if (viewId == R.id.btn_filtersEnabled || viewId == R.id.btn_filtersHideBlocked) {
+      if (viewId == R.id.btn_filtersEnabled) {
+        MoexConfig.instance().toggleFiltersEnabled();
+      } else {
+        MoexConfig.instance().toggleFiltersHideBlocked();
+      }
+      adapter.updateValuedSettingById(viewId);
+    } else if (viewId == R.id.btn_FiltersMoexSettings) {
+      navigateTo(new SettingsFiltersController(context, tdlib));
+    } else if (viewId == R.id.btn_filtersSharedScope) {
+      showFiltersSharedScopeOptions();
+    } else if (viewId == R.id.btn_filtersShadowBan) {
+      SettingsFiltersController.openShadowBan(this);
     } else if (viewId == R.id.btn_MiscMoexSettings) {
       c.setArguments(new SettingsMoexController.Args(SettingsMoexController.CATEGORY_MISC));
       navigateTo(c);
@@ -395,6 +409,43 @@ public class SettingsMoexController extends RecyclerViewController<SettingsMoexC
     }));
   }
 
+  private void showFiltersSharedScopeOptions () {
+    showSettings(R.id.btn_filtersSharedScope, new ListItem[] {
+      new ListItem(ListItem.TYPE_INFO, 0, 0, R.string.FiltersSharedScopeInfo),
+      new ListItem(
+        ListItem.TYPE_CHECKBOX_OPTION,
+        R.id.btn_filtersInChats,
+        0,
+        R.string.Chats,
+        R.id.btn_filtersInChats,
+        MoexConfig.filtersInChats
+      ),
+      new ListItem(
+        ListItem.TYPE_CHECKBOX_OPTION,
+        R.id.btn_filtersInGroups,
+        0,
+        R.string.Groups,
+        R.id.btn_filtersInGroups,
+        MoexConfig.filtersInGroups
+      ),
+      new ListItem(
+        ListItem.TYPE_CHECKBOX_OPTION,
+        R.id.btn_filtersInChannels,
+        0,
+        R.string.Channels,
+        R.id.btn_filtersInChannels,
+        MoexConfig.filtersInChannels
+      )
+    }, (settingId, result) -> {
+      MoexConfig.instance().setFiltersSharedScope(
+        result.get(R.id.btn_filtersInChats) != 0,
+        result.get(R.id.btn_filtersInGroups) != 0,
+        result.get(R.id.btn_filtersInChannels) != 0
+      );
+      adapter.updateValuedSettingById(R.id.btn_filtersSharedScope);
+    });
+  }
+
   @Override
   protected void onCreateView (Context context, CustomRecyclerView recyclerView) {
     adapter = new SettingsAdapter(this) {
@@ -564,6 +615,45 @@ public class SettingsMoexController extends RecyclerViewController<SettingsMoexC
           view.getToggler().setRadioEnabled(MoexConfig.headerAvatar, isUpdate);
         } else if (itemId == R.id.btn_crashReports) {
           view.getToggler().setRadioEnabled(MoexConfig.crashReports, isUpdate);
+        } else if (itemId == R.id.btn_filtersEnabled || itemId == R.id.btn_filtersHideBlocked) {
+          boolean enabled = itemId == R.id.btn_filtersEnabled
+            ? MoexConfig.filtersEnabled
+            : MoexConfig.filtersHideBlocked;
+          view.getToggler().setRadioEnabled(enabled, isUpdate);
+        } else if (itemId == R.id.btn_FiltersMoexSettings) {
+          view.setData(SettingsFiltersController.formatCount(
+            FilterStore.getTotalRuleCount(),
+            R.string.FiltersCountSingle,
+            R.string.FiltersCountPlural
+          ));
+        } else if (itemId == R.id.btn_filtersSharedScope) {
+          StringBuilder builder = new StringBuilder();
+          String separator = Lang.getConcatSeparator();
+          if (MoexConfig.filtersInChats) {
+            builder.append(Lang.getString(R.string.Chats));
+          }
+          if (MoexConfig.filtersInGroups) {
+            if (builder.length() > 0) {
+              builder.append(separator);
+            }
+            builder.append(Lang.getString(R.string.Groups));
+          }
+          if (MoexConfig.filtersInChannels) {
+            if (builder.length() > 0) {
+              builder.append(separator);
+            }
+            builder.append(Lang.getString(R.string.Channels));
+          }
+          String value = builder.length() > 0
+            ? builder.toString()
+            : Lang.getString(R.string.BigReactionsNone);
+          view.setData(value);
+        } else if (itemId == R.id.btn_filtersShadowBan) {
+          view.setData(SettingsFiltersController.formatCount(
+            FilterStore.getShadowBannedCount(),
+            R.string.FiltersUsersCountSingle,
+            R.string.FiltersUsersCountPlural
+          ));
         }
       }
     };
@@ -660,6 +750,33 @@ public class SettingsMoexController extends RecyclerViewController<SettingsMoexC
         items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_typingInstead, 0, R.string.TypingInstead));
         items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
         items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Lang.getMarkdownString(this, R.string.TypingInsteadInfo), false));
+
+        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.FiltersMoexSettings));
+        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+        items.add(new ListItem(
+          ListItem.TYPE_RADIO_SETTING, R.id.btn_filtersEnabled, 0, R.string.FiltersEnable
+        ));
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+        items.add(new ListItem(
+          ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_FiltersMoexSettings, 0,
+          R.string.MessageFilters
+        ));
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+        items.add(new ListItem(
+          ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_filtersSharedScope, 0,
+          R.string.FiltersSharedScope
+        ));
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+        items.add(new ListItem(
+          ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_filtersShadowBan, 0,
+          R.string.FiltersShadowBan
+        ));
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+        items.add(new ListItem(
+          ListItem.TYPE_RADIO_SETTING, R.id.btn_filtersHideBlocked, 0,
+          R.string.FiltersHideFromBlocked
+        ));
+        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
 
         items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.AutoPauseMedia));
         items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
@@ -828,6 +945,15 @@ public class SettingsMoexController extends RecyclerViewController<SettingsMoexC
         @Override
         public void onRemove (RecyclerView.ViewHolder viewHolder) { }
       });
+    }
+  }
+
+  @Override
+  public void onFocus () {
+    super.onFocus();
+    if (category == CATEGORY_CHATS && adapter != null) {
+      adapter.updateValuedSettingById(R.id.btn_FiltersMoexSettings);
+      adapter.updateValuedSettingById(R.id.btn_filtersShadowBan);
     }
   }
 }

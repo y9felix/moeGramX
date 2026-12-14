@@ -42,10 +42,12 @@ import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.core.StringUtils;
 import me.vkryl.core.reference.ReferenceMap;
+import moe.kirao.mgx.MoexConfig;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 import tgx.td.ChatId;
 import tgx.td.Td;
 
-public class TdlibStatusManager implements CleanupStartupDelegate {
+public class TdlibStatusManager implements CleanupStartupDelegate, MoexConfig.SettingsChangeListener {
   public static final int CHANGE_FLAG_TEXT = 1; // update text
   public static final int CHANGE_FLAG_ICON = 1 << 1; // update animation on the left
   public static final int CHANGE_FLAG_POSITION = 1 << 2; // update position of main content & activity
@@ -283,6 +285,17 @@ public class TdlibStatusManager implements CleanupStartupDelegate {
       applyChanges(changeFlags);
     }
 
+    public void cancelShadowBanned (TdApi.ChatAction cancelAction) {
+      int flags = 0;
+      for (int i = actions.size() - 1; i >= 0; i--) {
+        TdApi.MessageSender senderId = actions.get(i).senderId;
+        if (MessageFilterEngine.isShadowBannedSender(tdlib, senderId)) {
+          flags |= setActionAt(i, senderId, cancelAction);
+        }
+      }
+      applyChanges(flags);
+    }
+
     public void setAction (TdApi.MessageSender senderId, TdApi.ChatAction action) {
       int foundIndex = -1;
       int i = 0;
@@ -482,6 +495,7 @@ public class TdlibStatusManager implements CleanupStartupDelegate {
   TdlibStatusManager (Tdlib tdlib) {
     this.tdlib = tdlib;
     tdlib.listeners().addCleanupListener(this);
+    MoexConfig.instance().addSettingsListener(this);
   }
 
   @Override
@@ -493,6 +507,21 @@ public class TdlibStatusManager implements CleanupStartupDelegate {
   public void onPerformUserCleanup () {
     chatStates.clear();
     listeners.clear();
+  }
+
+  @Override
+  public void onSettingsChanged (String key, Object newSettings, Object oldSettings) {
+    if (MoexConfig.KEY_FILTERS_CHANGED.equals(key)) {
+      tdlib.ui().post(() -> {
+        if (chatStates.isEmpty()) {
+          return;
+        }
+        TdApi.ChatAction cancelAction = new TdApi.ChatActionCancel();
+        for (ChatState state : chatStates.values()) {
+          state.cancelShadowBanned(cancelAction);
+        }
+      });
+    }
   }
 
   @Override
@@ -547,6 +576,12 @@ public class TdlibStatusManager implements CleanupStartupDelegate {
   void onUpdateChatUserAction (TdApi.UpdateChatAction update) {
     if (update.action.getConstructor() == TdApi.ChatActionWatchingAnimations.CONSTRUCTOR) {
       // TODO?
+      return;
+    }
+    if (
+      update.action.getConstructor() != TdApi.ChatActionCancel.CONSTRUCTOR &&
+      MessageFilterEngine.isShadowBannedSender(tdlib, update.senderId)
+    ) {
       return;
     }
     String key = makeKey(update.chatId, update.topicId);

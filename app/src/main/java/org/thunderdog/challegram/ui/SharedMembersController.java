@@ -42,6 +42,7 @@ import java.util.List;
 
 import me.vkryl.core.StringUtils;
 import me.vkryl.core.collection.IntList;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 import tgx.td.ChatId;
 import tgx.td.Td;
 
@@ -201,9 +202,16 @@ public class SharedMembersController extends SharedBaseController<DoubleTextWrap
   protected DoubleTextWrapper parseObject (TdApi.Object object) {
     switch (object.getConstructor()) {
       case TdApi.ChatMember.CONSTRUCTOR: {
-        if (groupId != 0 && specificFilter != null && !TD.matchesFilter(specificFilter, ((TdApi.ChatMember) object).status))
+        TdApi.ChatMember member = (TdApi.ChatMember) object;
+        if (groupId != 0 && specificFilter != null && !TD.matchesFilter(specificFilter, member.status)) {
           return null;
-        return DoubleTextWrapper.valueOf(tdlib, (TdApi.ChatMember) object, needFullMemberDescription(), needAdminSign());
+        }
+        boolean isBannedFilter = specificFilter != null &&
+          specificFilter.getConstructor() == TdApi.SupergroupMembersFilterBanned.CONSTRUCTOR;
+        if (!isBannedFilter && MessageFilterEngine.isShadowBannedSender(tdlib, member.memberId)) {
+          return null;
+        }
+        return DoubleTextWrapper.valueOf(tdlib, member, needFullMemberDescription(), needAdminSign());
       }
       case TdApi.User.CONSTRUCTOR: {
         return new DoubleTextWrapper(tdlib, ((TdApi.User) object).id, true, DoubleTextWrapper.SubtitleOption.SHOW_ACCESS_TO_MESSAGE_PRIVACY);

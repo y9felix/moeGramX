@@ -629,6 +629,13 @@ public class MessagesController extends ViewController<MessagesController.Argume
       case MoexConfig.KEY_CHANNEL_BOTTOM_BAR_MODE:
         checkScrollButtonOffsets();
         break;
+      case MoexConfig.KEY_FILTERS_CHANGED:
+        runOnUiThreadOptional(() -> {
+          if (manager != null && chat != null && !inPreviewMode()) {
+            manager.loadFromStart();
+          }
+        });
+        break;
     }
   }
 

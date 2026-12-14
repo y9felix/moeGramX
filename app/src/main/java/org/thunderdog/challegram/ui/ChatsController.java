@@ -131,6 +131,8 @@ import me.vkryl.core.lambda.CancellableRunnable;
 import me.vkryl.core.lambda.Filter;
 import me.vkryl.core.lambda.RunnableBool;
 import me.vkryl.core.lambda.RunnableInt;
+import moe.kirao.mgx.MoexConfig;
+import moe.kirao.mgx.filter.MessageFilterEngine;
 import tgx.td.ChatId;
 import tgx.td.ChatPosition;
 import tgx.td.Td;
@@ -147,7 +149,8 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
   ForceTouchView.PreviewDelegate, LiveLocationHelper.Callback,
   BaseView.LongPressInterceptor, TdlibCache.UserStatusChangeListener,
   Settings.ChatListModeChangeListener, CounterChangeListener,
-  TdlibSettingsManager.PreferenceChangeListener, SelectDelegate, MoreDelegate, DateChangeListener, ChatFolderListener {
+  TdlibSettingsManager.PreferenceChangeListener, SelectDelegate, MoreDelegate, DateChangeListener, ChatFolderListener,
+  MoexConfig.SettingsChangeListener {
 
   private static final int NO_CHAT_FOLDER_ID = 0;
 
@@ -459,10 +462,17 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
   private ItemTouchHelper touchHelper;
   private LiveLocationHelper liveLocationHelper;
   private TdlibChatListSlice list;
+  private int lastShadowBanStateHash = MessageFilterEngine.getShadowBanStateHash(tdlib);
+
+  private Filter<TdApi.Chat> effectiveChatFilter () {
+    final ChatFilter base = this.filter;
+    return chat -> !MessageFilterEngine.isShadowBannedChat(tdlib, chat) &&
+      (base == null || base.accept(chat));
+  }
 
   public TdlibChatListSlice list () {
     if (list == null) {
-      this.list = tdlib.chatList(chatList()).slice(filter);
+      this.list = tdlib.chatList(chatList()).slice(effectiveChatFilter());
     }
     return list;
   }
@@ -612,6 +622,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
     tdlib.cache().subscribeForGlobalUpdates(this);
 
     Settings.instance().addChatListModeListener(this);
+    MoexConfig.instance().addSettingsListener(this);
     TGLegacyManager.instance().addEmojiListener(this);
     tdlib.context().dateManager().addListener(this);
     tdlib.listeners().addChatFolderListener(chatFolderId(), this);
@@ -624,8 +635,10 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
         }
       });
     });
-    list.initializeList(this, this::displayChats, chatsView.getInitialLoadCount(), () ->
+    final TdlibChatListSlice activeList = list;
+    list.initializeList(this, entries -> displayChats(activeList, entries), chatsView.getInitialLoadCount(), () ->
       runOnUiThreadOptional(() -> {
+        if (this.list != activeList) return;
         this.listInitialized = true;
         checkListState();
         if (!needAsynchronousAnimation()) {
@@ -791,13 +804,19 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
   }
 
   @TdlibThread
-  private void displayChats (List<TdlibChatListSlice.Entry> entries) {
+  private void displayChats (TdlibChatListSlice source, List<TdlibChatListSlice.Entry> entries) {
     int initialLoadCount = chatsView.getInitialLoadCount();
     List<TGChat> parsedChats = new ArrayList<>(entries.size());
     for (TdlibChatList.Entry entry : entries) {
       parsedChats.add(new TGChat(this, chatList(), entry.chat, initialLoadCount-- >= 0));
     }
     runOnUiThreadOptional(() -> {
+      if (this.list != source) {
+        for (TGChat chat : parsedChats) {
+          chat.performDestroy();
+        }
+        return;
+      }
       initialLoadFinished = true;
       adapter.addMore(parsedChats.toArray(new TGChat[0]));
     });
@@ -2065,7 +2084,8 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
 
   @Override
   protected boolean filterChatSearchResult (TdApi.Chat chat) {
-    return !isPicker() || filter == null || filter.accept(chat);
+    return !MessageFilterEngine.isShadowBannedChat(tdlib, chat) &&
+      (!isPicker() || filter == null || filter.accept(chat));
   }
 
   @Override
@@ -2087,7 +2107,10 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
 
   @Override
   protected boolean filterChatMessageSearchResult (TdApi.Chat chat) {
-    return chat != null && (filter == null || !filter.canFilterMessages() || filter.accept(chat)) && ChatPosition.findPosition(chat, chatList()) != null;
+    return chat != null &&
+      !MessageFilterEngine.isShadowBannedChat(tdlib, chat) &&
+      (filter == null || !filter.canFilterMessages() || filter.accept(chat)) &&
+      ChatPosition.findPosition(chat, chatList()) != null;
   }
 
   @Override
@@ -2743,6 +2766,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
       chatsView.setAdapter(null);
     }
     Settings.instance().removeChatListModeListener(this);
+    MoexConfig.instance().removeSettingsListener(this);
     tdlib.settings().removeUserPreferenceChangeListener(this);
     tdlib.listeners().unsubscribeFromGlobalUpdates(this);
     tdlib.cache().unsubscribeFromGlobalUpdates(this);
@@ -2754,6 +2778,51 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
   }
 
   // Updates
+
+  @Override
+  public void onSettingsChanged (String key, Object newSettings, Object oldSettings) {
+    if (!MoexConfig.KEY_FILTERS_CHANGED.equals(key)) {
+      return;
+    }
+    runOnUiThreadOptional(() -> {
+      int shadowBanHash = MessageFilterEngine.getShadowBanStateHash(tdlib);
+      if (shadowBanHash != lastShadowBanStateHash) {
+        lastShadowBanStateHash = shadowBanHash;
+        if (list != null) {
+          list.performDestroy();
+          list = null;
+        }
+        if (adapter != null) {
+          adapter.clearChats();
+        }
+        initialLoadFinished = false;
+        listInitialized = false;
+        if (chatsView != null) {
+          final TdlibChatListSlice activeList = list();
+          activeList.initializeList(
+            this,
+            entries -> displayChats(activeList, entries),
+            chatsView.getInitialLoadCount(),
+            () -> runOnUiThreadOptional(() -> {
+              if (this.list == activeList) {
+                this.listInitialized = true;
+                checkListState();
+              }
+            })
+          );
+        }
+        return;
+      }
+      if (adapter != null) {
+        for (TGChat chat : adapter.getChats()) {
+          chat.setText();
+        }
+      }
+      if (chatsView != null) {
+        chatsView.invalidateAll();
+      }
+    });
+  }
 
   @Override
   public void onEmojiUpdated (boolean isPackSwitch) {
